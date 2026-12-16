@@ -1,9 +1,0 @@
-assay	replicate	bam	bw	consensus_peaks
-ATAC	1	ATAC/atac_rep1.bam	ATAC/atac_rep1.bw	ATAC/wt_atac_consensus_peaks.bed
-ATAC	2	ATAC/atac_rep2.bam	ATAC/atac_rep2.bw	ATAC/wt_atac_consensus_peaks.bed
-BCL11A	1	BCL11A/bcl11a_rep1.bam	BCL11A/bcl11a_rep1.bw	BCL11A/wt_bcl11a_consensus_peaks.bed
-BCL11A	2	BCL11A/bcl11a_rep2.bam	BCL11A/bcl11a_rep2.bw	BCL11A/wt_bcl11a_consensus_peaks.bed
-GATA1	1	GATA1/gata1_rep1.bam	GATA1/gata1_rep1.bw	GATA1/wt_gata1_consensus_peaks.bed
-GATA1	2	GATA1/gata1_rep2.bam	GATA1/gata1_rep2.bw	GATA1/wt_gata1_consensus_peaks.bed
-NFY	1	NFY/nfy_rep1.bam	NFY/nfy_rep1.bw	NFY/wt_nfy_consensus_peaks.bed
-NFY	2	NFY/nfy_rep2.bam	NFY/nfy_rep2.bw	NFY/wt_nfy_consensus_peaks.bed

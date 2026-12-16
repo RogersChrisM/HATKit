@@ -1,7 +1,7 @@
-site.config
-*_analysis_*/
-runs/
-cache/
 __pycache__/
-*.pyc
-.DS_Store
+*.egg-info/
+.pytest_cache/
+.ruff_cache/
+dist/
+build/
+site.config

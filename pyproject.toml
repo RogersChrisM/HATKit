@@ -1,0 +1,35 @@
+# First version: 2026-11-10
+# Revised 2026-12-04: pytest finds src/ without an install
+[build-system]
+requires = ["hatchling"]
+build-backend = "hatchling.build"
+
+[project]
+name = "hatkit"
+version = "2.0.0.dev0"
+description = "HemTools Auxiliary Transcription Factor Kit: peak, occupancy and differential-accessibility analysis"
+readme = "README.md"
+requires-python = ">=3.10"
+license = { text = "MIT" }
+authors = [{ name = "Christopher M. Rogers" }]
+dependencies = ["numpy>=1.24", "pandas>=2.0"]
+
+[project.optional-dependencies]
+dev = ["pytest>=7", "ruff>=0.5"]
+
+[project.scripts]
+hatkit = "hatkit.cli:main"
+
+[tool.hatch.build.targets.wheel]
+packages = ["src/hatkit"]
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
+pythonpath = ["src"]
+
+[tool.ruff]
+line-length = 100
+src = ["src", "tests"]
+
+[tool.ruff.lint]
+select = ["E", "F", "W", "I", "B", "UP"]

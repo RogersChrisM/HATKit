@@ -1,0 +1,360 @@
+#!/usr/bin/env bash
+
+#FileName: hatkit-run
+#
+#Author: Christopher M. Rogers (https://github.com/RogersChrisM/)
+#
+#Description:
+#    Parent runner for HATKit pipelines; replaces the six per-pipeline wrappers
+#    of v1.0. A pipeline is a directory holding
+#        config.sh   parameters, sourced with set -a so every value reaches the steps
+#        steps.sh    step definitions: step <name> <script> [key=value ...] [-- args ...]
+#        scripts/    step scripts (.sh -> bash, .py -> python, .R -> Rscript)
+#    step keys: after=a,b  modules=bedtools/2.31.0,homer/4.9.1  mem=MB  cores=N
+#               queue=NAME  time=H:MM  plot=1 (script may live in the private plots repo)
+#    Each step gets RUN_DIR, STEP_DIR, STEP_NAME plus everything from site.config
+#    and config.sh. Run state, logs and config copies are kept in the run directory.
+#
+#Params:
+#    <pipeline>           name under <repo>/pipelines/, or a path to a pipeline dir
+#    --run-dir DIR        where to write (default: ./<pipeline>_<YYYY-mm-dd_HHMMSS>)
+#    --resume DIR|latest  reuse a run dir; skip steps that succeeded with unchanged
+#                         script, arguments and config
+#    --step NAME          run only NAME
+#    --from NAME          start at NAME
+#    --to NAME            stop after NAME
+#    --lsf                submit each step with bsub -K (default: run locally)
+#    --keep-going         on failure, skip dependents and continue
+#    --dry-run            print the commands, run nothing
+#    --list               list the steps and exit
+#    -h, --help           show this help
+#
+#Script Requirements:
+#    bash >= 4, awk, sha256sum or shasum; bsub for --lsf
+#
+#Associated Package:
+#    HATKit
+#
+#First version: 2026-11-10
+#Revised 2026-12-04: header and function docs in the HATKit house style
+#
+#Usage:
+#    hatkit-run <pipeline> [options]
+
+set -euo pipefail
+
+HATKIT_ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
+INVOCATION_DIR="$(pwd)"
+export HATKIT_ROOT INVOCATION_DIR
+
+die() {
+    : '
+    die(): print an error and exit.
+
+    arguments:
+        $*  message
+
+    [Result(s)/Returns]:
+        message on stderr; exits 1
+    '
+    echo "hatkit-run: $*" >&2
+    exit 1
+}
+
+usage() {
+    : '
+    usage(): print the Params and Usage sections of this header.
+
+    [Result(s)/Returns]:
+        help text on stdout; exits 0
+    '
+    sed -n '/^#Params:/,/^#Script Requirements:/p' "${BASH_SOURCE[0]}" | sed '$d; s/^#//'
+    echo "Usage:"
+    echo "    hatkit-run <pipeline> [options]"
+    exit 0
+}
+
+log() {
+    : '
+    log(): timestamped message to stderr, and to the run log once it exists.
+
+    arguments:
+        $*  message
+
+    [Result(s)/Returns]:
+        appends to RUN_LOG when set; returns 0
+    '
+    local m
+    m="[$(date '+%F %T')] $*"
+    echo "$m" >&2
+    [[ -n "${RUN_LOG:-}" ]] && echo "$m" >> "$RUN_LOG"
+    return 0
+}
+
+sha() {
+    : '
+    sha(): short SHA-256 of stdin (sha256sum on Linux, shasum on macOS).
+
+    [Result(s)/Returns]:
+        first 16 hex characters on stdout
+    '
+    if command -v sha256sum >/dev/null; then sha256sum; else shasum -a 256; fi | cut -c1-16
+}
+
+# ── arguments ────────────────────────────────────────────────────────────────
+[[ $# -ge 1 ]] || usage
+case "$1" in -h|--help) usage ;; esac
+PIPE_ARG="$1"; shift
+RUN_DIR="" RESUME="" ONLY="" FROM="" TO="" MODE="local" KEEP_GOING=0 DRY=0 LIST=0
+while [[ $# -gt 0 ]]; do
+    case "$1" in
+        --run-dir) RUN_DIR="$2"; shift 2 ;;   --resume) RESUME="$2"; shift 2 ;;
+        --step) ONLY="$2"; shift 2 ;;         --from) FROM="$2"; shift 2 ;;
+        --to) TO="$2"; shift 2 ;;             --lsf) MODE="lsf"; shift ;;
+        --keep-going) KEEP_GOING=1; shift ;;  --dry-run) DRY=1; shift ;;
+        --list) LIST=1; shift ;;              -h|--help) usage ;;
+        *) die "unknown option: $1 (see --help)" ;;
+    esac
+done
+
+if [[ -d "$PIPE_ARG" ]]; then PIPELINE_DIR="$(cd "$PIPE_ARG" && pwd)"
+else PIPELINE_DIR="${HATKIT_ROOT}/pipelines/${PIPE_ARG}"; fi
+[[ -f "${PIPELINE_DIR}/steps.sh" ]] || die "no steps.sh in ${PIPELINE_DIR}"
+PIPELINE="$(basename "$PIPELINE_DIR")"
+SCRIPTS_DIR="${PIPELINE_DIR}/scripts"
+export PIPELINE PIPELINE_DIR SCRIPTS_DIR
+
+# ── site + pipeline config ───────────────────────────────────────────────────
+SITE_CONFIG="${HATKIT_SITE_CONFIG:-${HATKIT_ROOT}/site.config}"
+set -a
+# shellcheck source=/dev/null
+[[ -f "$SITE_CONFIG" ]] && source "$SITE_CONFIG"
+# shellcheck source=/dev/null
+[[ -f "${PIPELINE_DIR}/config.sh" ]] && source "${PIPELINE_DIR}/config.sh"
+set +a
+_tp_var="HATKIT_TOOL_PATH_${PIPELINE^^}"
+_tp="${!_tp_var:-${HATKIT_TOOL_PATH:-}}"
+[[ -n "$_tp" ]] && export PATH="${_tp}:${PATH}"
+
+# ── step registry ────────────────────────────────────────────────────────────
+declare -a S_NAME=() S_SCRIPT=() S_ARGS=()
+declare -A S_KEY=()     # "<step>|<key>" -> value
+step() {
+    : '
+    step(): register one step; called from steps.sh.
+
+    arguments:
+        $1      step name
+        $2      script, relative to scripts/
+        k=v     keys: after, modules, mem, cores, queue, time, plot
+        -- ...  arguments passed to the script
+
+    [Result(s)/Returns]:
+        appends to S_NAME, S_SCRIPT, S_ARGS and S_KEY; dies on a bad definition
+    '
+    local name="$1" script="$2"; shift 2
+    [[ -z "${S_KEY[${name}|script]:-}" ]] || die "steps.sh: duplicate step '${name}'"
+    S_NAME+=("$name"); S_SCRIPT+=("$script"); S_KEY["${name}|script"]="$script"
+    while [[ $# -gt 0 && "$1" != "--" ]]; do
+        [[ "$1" == *=* ]] || die "steps.sh: step ${name}: expected key=value, got '$1'"
+        case "${1%%=*}" in after|modules|mem|cores|queue|time|plot) ;;
+            *) die "steps.sh: step ${name}: unknown key '${1%%=*}'" ;; esac
+        S_KEY["${name}|${1%%=*}"]="${1#*=}"; shift
+    done
+    [[ "${1:-}" == "--" ]] && shift
+    local q=""; [[ $# -gt 0 ]] && q="$(printf '%q ' "$@")"
+    S_ARGS+=("$q")
+}
+# shellcheck source=/dev/null
+source "${PIPELINE_DIR}/steps.sh"
+[[ ${#S_NAME[@]} -gt 0 ]] || die "steps.sh defines no steps"
+for i in "${!S_NAME[@]}"; do               # deps must be defined earlier
+    IFS=, read -ra deps <<< "${S_KEY[${S_NAME[$i]}|after]:-}"
+    for d in "${deps[@]}"; do
+        [[ -n "$d" ]] || continue
+        found=0; for ((j=0; j<i; j++)); do [[ "${S_NAME[$j]}" == "$d" ]] && found=1; done
+        [[ $found -eq 1 ]] || die "step ${S_NAME[$i]}: after=${d} is not an earlier step"
+    done
+done
+idx_of() {
+    : '
+    idx_of(): position of a step in run order.
+
+    arguments:
+        $1  step name
+
+    [Result(s)/Returns]:
+        zero-based index on stdout; dies if the step does not exist
+    '
+    local i
+    for i in "${!S_NAME[@]}"; do
+        [[ "${S_NAME[$i]}" == "$1" ]] && { echo "$i"; return; }
+    done
+    die "unknown step: $1"
+}
+
+if [[ $LIST -eq 1 ]]; then
+    printf '%-4s %-28s %-36s %s\n' "#" step script after
+    for i in "${!S_NAME[@]}"; do
+        printf '%-4s %-28s %-36s %s\n' "$((i+1))" "${S_NAME[$i]}" "${S_SCRIPT[$i]}" "${S_KEY[${S_NAME[$i]}|after]:-}"
+    done
+    exit 0
+fi
+FIRST=0; LAST=$(( ${#S_NAME[@]} - 1 ))
+[[ -n "$FROM" ]] && FIRST="$(idx_of "$FROM")"
+[[ -n "$TO" ]] && LAST="$(idx_of "$TO")"
+[[ -n "$ONLY" ]] && { FIRST="$(idx_of "$ONLY")"; LAST="$FIRST"; }
+
+# ── run dir + state ──────────────────────────────────────────────────────────
+if [[ -n "$RESUME" ]]; then
+    [[ "$RESUME" == latest ]] && RESUME="$(ls -d "${INVOCATION_DIR}/${PIPELINE}"_20* 2>/dev/null | sort | tail -1 || true)"
+    [[ -n "$RESUME" && -f "${RESUME}/state.tsv" ]] || die "nothing to resume: ${RESUME:-no ${PIPELINE}_* run here}"
+    RUN_DIR="$(cd "$RESUME" && pwd)"
+elif [[ -z "$RUN_DIR" ]]; then
+    RUN_DIR="${INVOCATION_DIR}/${PIPELINE}_$(date +%Y-%m-%d_%H%M%S)"
+fi
+STATE="${RUN_DIR}/state.tsv"
+if [[ $DRY -eq 0 ]]; then
+    mkdir -p "${RUN_DIR}/logs" "${RUN_DIR}/config"
+    RUN_LOG="${RUN_DIR}/run.log"
+    [[ -f "$STATE" ]] || printf 'step\tstatus\tfingerprint\tstart\tend\tseconds\n' > "$STATE"
+    cp "${PIPELINE_DIR}/steps.sh" "${RUN_DIR}/config/"
+    [[ -f "${PIPELINE_DIR}/config.sh" ]] && cp "${PIPELINE_DIR}/config.sh" "${RUN_DIR}/config/"
+    [[ -f "$SITE_CONFIG" ]] && cp "$SITE_CONFIG" "${RUN_DIR}/config/site.config"
+    { echo "pipeline   ${PIPELINE}"; echo "started    $(date '+%F %T')"
+      echo "host       $(hostname)"; echo "user       ${USER:-?}"
+      echo "hatkit     $(git -C "$HATKIT_ROOT" describe --always --dirty 2>/dev/null || echo 'not a git checkout')"
+      echo "command    hatkit-run ${PIPE_ARG} $*"; } >> "${RUN_DIR}/run_info.txt"
+fi
+export RUN_DIR
+
+state_get() {
+    : '
+    state_get(): read one field of a step from state.tsv.
+
+    arguments:
+        $1  step name
+        $2  column number (2 status, 3 fingerprint, 4 start, 5 end, 6 seconds)
+
+    [Result(s)/Returns]:
+        the value on stdout, empty if the step has no row; returns 0
+    '
+    [[ -f "$STATE" ]] && awk -F'\t' -v s="$1" -v c="$2" '$1==s{v=$c} END{print v}' "$STATE"
+    return 0
+}
+
+state_set() {
+    : '
+    state_set(): replace a step row in state.tsv.
+
+    arguments:
+        $1-$6  step, status, fingerprint, start, end, seconds
+
+    [Result(s)/Returns]:
+        rewrites state.tsv atomically
+    '
+    local tmp="${STATE}.tmp"
+    awk -F'\t' -v s="$1" '$1!=s' "$STATE" > "$tmp"
+    printf '%s\t%s\t%s\t%s\t%s\t%s\n' "$@" >> "$tmp"
+    mv "$tmp" "$STATE"
+}
+cfg_hash="$(cat "${PIPELINE_DIR}/config.sh" 2>/dev/null | sha)"
+
+# ── execute ──────────────────────────────────────────────────────────────────
+declare -A RESULT=()
+log "${PIPELINE}: steps $((FIRST+1))-$((LAST+1)) of ${#S_NAME[@]}, mode=${MODE}$([[ $DRY -eq 1 ]] && echo ', dry run'), run dir ${RUN_DIR}"
+for ((i=FIRST; i<=LAST; i++)); do
+    name="${S_NAME[$i]}"; script="${S_SCRIPT[$i]}"; args="${S_ARGS[$i]}"
+    key() {
+        : '
+        key(): a key of the current step, or a default.
+
+        arguments:
+            $1  key name
+            $2  default
+
+        [Result(s)/Returns]:
+            the value on stdout
+        '
+        echo "${S_KEY[${name}|$1]:-$2}"
+    }
+
+    # dependencies that failed or were skipped in this invocation
+    blocked=""
+    IFS=, read -ra deps <<< "$(key after '')"
+    for d in "${deps[@]}"; do
+        [[ -n "$d" && ( "${RESULT[$d]:-}" == FAILED || "${RESULT[$d]:-}" == SKIPPED ) ]] && blocked="$d"
+    done
+    if [[ -n "$blocked" ]]; then
+        log "SKIP   ${name} (dependency ${blocked} did not succeed)"; RESULT[$name]=SKIPPED
+        [[ $DRY -eq 0 ]] && state_set "$name" SKIPPED - - - -
+        continue
+    fi
+
+    # resolve the script; plotting scripts may live in the private plots repo
+    path="${SCRIPTS_DIR}/${script}"
+    if [[ ! -f "$path" && "$(key plot 0)" == 1 && -n "${HATKIT_PLOTS_DIR:-}" \
+          && -f "${HATKIT_PLOTS_DIR}/${PIPELINE}/${script}" ]]; then
+        path="${HATKIT_PLOTS_DIR}/${PIPELINE}/${script}"
+        export PYTHONPATH="${SCRIPTS_DIR}${PYTHONPATH:+:${PYTHONPATH}}"
+    fi
+    if [[ ! -f "$path" ]]; then
+        if [[ "$(key plot 0)" == 1 ]]; then
+            log "SKIP   ${name} (${script} is in the private plots repo; set HATKIT_PLOTS_DIR)"
+            RESULT[$name]=SKIPPED; [[ $DRY -eq 0 ]] && state_set "$name" SKIPPED - - - -
+            continue
+        fi
+        die "step ${name}: script not found: ${path}"
+    fi
+
+    fp="$( { cat "$path"; echo "$args"; echo "$cfg_hash"; } | sha)"
+    if [[ -n "$RESUME" && "$(state_get "$name" 2)" == SUCCESS ]]; then
+        if [[ "$(state_get "$name" 3)" == "$fp" ]]; then
+            log "DONE   ${name} (unchanged since last success)"; RESULT[$name]=SUCCESS; continue
+        fi
+        log "RERUN  ${name} (script, arguments or config changed)"
+    fi
+
+    case "$path" in
+        *.py) interp="${HATKIT_PYTHON:-python3}" ;; *.R) interp="Rscript" ;; *) interp="bash" ;;
+    esac
+    cmd="$(printf '%q %q ' "$interp" "$path")${args}"
+    mods="$(key modules '')"
+    if [[ -n "$mods" ]] && command -v module >/dev/null 2>&1; then
+        cmd="module load ${mods//,/ } && ${cmd}"
+    fi
+    step_dir="${RUN_DIR}/$(printf '%02d' $((i+1)))_${name}"
+
+    if [[ $DRY -eq 1 ]]; then
+        echo "[$((i+1))] ${name}: ${cmd}"; RESULT[$name]=SUCCESS; continue
+    fi
+
+    mkdir -p "$step_dir"
+    logf="${RUN_DIR}/logs/${name}.log"
+    log "START  ${name}"
+    t0=$(date +%s); start="$(date '+%F %T')"; state_set "$name" RUNNING "$fp" "$start" - -
+    rc=0
+    if [[ "$MODE" == lsf ]]; then
+        [[ -n "${HATKIT_LSF_PROJECT:-}" ]] || die "--lsf needs HATKIT_LSF_PROJECT in site.config"
+        lsf=(bsub -K -P "$HATKIT_LSF_PROJECT" -q "$(key queue "${HATKIT_LSF_QUEUE:-standard}")"
+             -J "${PIPELINE}_${name}" -n "$(key cores 1)" -R "span[hosts=1]"
+             -R "rusage[mem=$(key mem 8000)]" -oo "$logf" -eo "$logf")
+        [[ -n "$(key time '')" ]] && lsf+=(-W "$(key time '')")
+        STEP_NAME="$name" STEP_DIR="$step_dir" "${lsf[@]}" bash -c "$cmd" >> "$RUN_LOG" 2>&1 || rc=$?
+    else
+        STEP_NAME="$name" STEP_DIR="$step_dir" bash -c "$cmd" > "$logf" 2>&1 || rc=$?
+    fi
+    secs=$(( $(date +%s) - t0 ))
+    if [[ $rc -eq 0 ]]; then
+        state_set "$name" SUCCESS "$fp" "$start" "$(date '+%F %T')" "$secs"
+        log "OK     ${name} (${secs}s)"; RESULT[$name]=SUCCESS
+    else
+        state_set "$name" FAILED "$fp" "$start" "$(date '+%F %T')" "$secs"
+        log "FAIL   ${name} (exit ${rc}; log: ${logf})"; RESULT[$name]=FAILED
+        [[ $KEEP_GOING -eq 1 ]] || { log "stopping (use --keep-going to continue past failures)"; exit "$rc"; }
+    fi
+done
+
+n_fail=0; for s in "${RESULT[@]}"; do [[ "$s" == FAILED ]] && n_fail=$((n_fail+1)); done
+log "${PIPELINE}: finished, ${n_fail} failed — ${RUN_DIR}"
+[[ $n_fail -eq 0 ]]

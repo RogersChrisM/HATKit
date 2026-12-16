@@ -1,0 +1,6 @@
+PeakID (cmd=annotatePeaks.pl peaks.txt hg19 -d tag1 tag2 -log2fold)	Chr	Start	End	Gene Name	Distance to TSS	treated vs. untreated Log2 Fold Change	treated vs. untreated p-value	treated vs. untreated adj. p-value
+p1	chr1	101	200	GATA1	-50	2.5	0.001	0.01
+p2	chr1	301	400	TAL1	1000	-1.8	0.002	0.2
+p3	chr2	1001	1100	KLF1	20	0.3	0.6	0.9
+p4	chrUn_gl000220	11	60	NA	5	3.0	0.0001	0.001
+p5	chrX	501	600	ALAS2	-5	1.2	0.04	0.3
