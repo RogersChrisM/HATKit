@@ -1,0 +1,9 @@
+# hatkit-tools — bedtools/2.31.0, samtools/1.18, ucsc liftOver (dTAG, KO, miniAID, cryptic, integrative)
+# First version: 2026-11-10
+# The HPC ucsc module is v287; the oldest liftOver on bioconda is 324.
+name: hatkit-tools
+channels: [conda-forge, bioconda]
+dependencies:
+  - bedtools=2.31.0
+  - samtools=1.18
+  - ucsc-liftover=324

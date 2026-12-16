@@ -1,0 +1,7 @@
+# hatkit-homer — HOMER 4.9.1 (homer/4.9.1 module; all pipelines)
+# First version: 2026-11-06
+# After creating: perl "$CONDA_PREFIX/share/homer-4.9.1-6/configureHomer.pl" -install hg19
+name: hatkit-homer
+channels: [conda-forge, bioconda]
+dependencies:
+  - homer=4.9.1

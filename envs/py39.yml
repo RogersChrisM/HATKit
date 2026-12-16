@@ -1,0 +1,15 @@
+# hatkit-py39 — python/3.9.9 module stack (dTAG, KO)
+# First version: 2026-11-10
+# Pin library versions from tools/capture_env.sh output.
+name: hatkit-py39
+channels: [conda-forge, bioconda]
+dependencies:
+  - python=3.9.9
+  - pandas
+  - numpy
+  - scipy
+  - matplotlib
+  - seaborn
+  - scikit-learn
+  - openpyxl
+  - pybigwig

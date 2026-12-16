@@ -1,0 +1,6 @@
+# hatkit-meme — MEME suite 4.11.2 (meme/4.11.2 module; fimo for dTAG, KO, miniAID, cryptic)
+# First version: 2026-11-10
+name: hatkit-meme
+channels: [conda-forge, bioconda]
+dependencies:
+  - meme=4.11.2

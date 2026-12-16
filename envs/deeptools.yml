@@ -1,0 +1,6 @@
+# hatkit-deeptools — deepTools 3.5.6 (the hpcf deeptools-env; point HATKIT_DEEPTOOLS_BIN at its bin/)
+# First version: 2026-11-10
+name: hatkit-deeptools
+channels: [conda-forge, bioconda]
+dependencies:
+  - deeptools=3.5.6

@@ -1,0 +1,55 @@
+# site.config — machine-specific settings for HATKit v1.0
+# First version: 2026-11-06
+# Revised 2026-11-10: settings for all six pipelines; per-pipeline tool paths.
+#
+# Copy to site.config (git-ignored) and edit. Every pipeline.config sources it
+# through lib/site.sh. Absolute paths are expected.
+
+# --- Data ---------------------------------------------------------------------
+# Root of the thesis data tree: wt/, chronic_perturbation/, acute_perturbation/,
+# integrative/. Pipelines find their inputs under it (see each pipeline.config).
+HATKIT_THESIS_ROOT="/path/to/thesis"
+
+# --- References ----------------------------------------------------------------
+# Directory holding hg19.fa, hg19.chrom.sizes, hg19.blacklist.bed
+HATKIT_REF_DIR="/path/to/hg19"
+HATKIT_GENCODE_GTF="/path/to/gencode.v19.annotation.gtf"     # KO edit check
+
+# --- Shared lab resources (not part of this repo) ------------------------------
+# HemTools uniform processed files (Hudep2 Day0 histone marks + chromHMM)
+HATKIT_HEMTOOLS_ROOT="/path/to/HemTools_uniform_processed_files"
+# Corces 2016 blood peak list (cryptic database step)
+HATKIT_CORCES_PEAKS_LIST="/path/to/blood.peaks.list"
+
+# --- Writable cache ------------------------------------------------------------
+HATKIT_CACHE_DIR="${HOME}"            # HOMER preparsed genomes
+
+# --- Interpreters and tools ----------------------------------------------------
+# Python for miniAID, cryptic and integrative (Python 3.13 stack; envs/py313.yml)
+HATKIT_PYTHON="/path/to/envs/hatkit-py313/bin/python3"
+# deepTools 3.5.6 bin dir (envs/deeptools.yml). Integrative may use its own.
+HATKIT_DEEPTOOLS_BIN="/path/to/envs/hatkit-deeptools/bin"
+HATKIT_DEEPTOOLS_BIN_INTEGRATIVE=""
+# R library dirs for the cryptic Descartes step, colon-separated (empty = R default)
+HATKIT_R_LIBS=""
+
+# --- LSF (HPC only) --------------------------------------------------------------
+HATKIT_LSF_PROJECT=""                 # required unless you run with --local
+
+# --- Tool PATH outside the HPC -------------------------------------------------
+# Leave empty on the HPC: steps load the pinned modules themselves. Elsewhere,
+# create the envs in envs/ and list their bin dirs, HOMER first so HOMER runs
+# under its own perl. HATKIT_TOOL_PATH_<PIPELINE> overrides the default for one
+# pipeline (WT, KO, DTAG, MINIAID, CRYPTIC, INTEGRATIVE).
+HATKIT_TOOL_PATH=""
+# _e="/path/to/conda/envs"
+# _shared="${_e}/hatkit-tools/bin:${_e}/hatkit-deeptools/bin:${_e}/hatkit-meme/bin:${_e}/hatkit-r44/bin"
+# HATKIT_TOOL_PATH_WT="${_e}/hatkit-homer/bin:${_e}/hatkit-wt/bin:${_e}/hatkit-r44/bin"
+# HATKIT_TOOL_PATH="${_e}/hatkit-homer/bin:${_e}/hatkit-py39/bin:${_shared}"           # dTAG, KO
+# HATKIT_TOOL_PATH_MINIAID="${_e}/hatkit-homer/bin:${_e}/hatkit-py313/bin:${_shared}"
+# HATKIT_TOOL_PATH_CRYPTIC="${HATKIT_TOOL_PATH_MINIAID}"
+# HATKIT_TOOL_PATH_INTEGRATIVE="${_e}/hatkit-py313/bin:${_shared}"
+
+# --- Private plotting scripts (optional) ---------------------------------------
+# Checkout of the private HATKit-plots repo. Empty = figure steps are skipped.
+HATKIT_PLOTS_DIR=""
