@@ -1,6 +1,6 @@
-# HATKit 2.0 (in development)
+# HATKit 2.0 (in development) 
 
-HATKit (HemTools Auxiliary Transcription Factor Kit) is a Python toolkit for transcription-factor occupancy, chromatin accessibility and differential-peak analysis. It grew out of the six pipelines behind my dissertation on BCL11A, GATA1 and NF-Y in HUDEP-2 erythroid cells. Those are archived unchanged as **v1.0** (tag `v1.0`); 2.0 rebuilds them as one tested, installable library with workflows on top.
+HATKit (HemTools Auxiliary Transcription Factor Kit) is a Python toolkit for transcription-factor occupancy, chromatin accessibility and differential-peak analysis. It grew out of the six pipelines behind my dissertation on BCL11A, GATA1 and NF-Y in HUDEP-2 erythroid cells. Those are archived unchanged as **v1.0** (tag `v1.0`); 2.0 rebuilds them as one tested, installable library with workflows on top. Under ownership of the Y. Cheng Lab of the St Jude Hematology Department.
 
 ## Install
 
